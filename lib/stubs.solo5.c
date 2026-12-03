@@ -98,7 +98,7 @@ value miou_solo5_net_acquire(value vname, value vhandle, value vmac,
     memcpy(Bytes_val(vmac), ni.mac_address, SOLO5_NET_ALEN);
     memcpy(Bytes_val(vinfo) + 0, &mtu, sizeof(uint64_t));
 
-#if HVT_ABI_VERSION == 3
+#if defined(SOLO5_NET_OFFLOAD_RX_GRO)
     offloads = ni.offloads;
     max_frame = ni.max_frame;
 #endif
