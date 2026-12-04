@@ -242,6 +242,56 @@ module Stats : sig
 end
 
 module Net : sig
+  module Offload : sig
+    type t
+    (** A type of offload options. *)
+
+    val tx_csum : t
+    (** [tx_csum] is an offload option which allows to offload the checksum
+        computation for TCP/UDP. For IPv4 packets, we still must compute the
+        checksum for the IP layer but we just need to compute a {i partial}
+        checksum (which corresponds to a not complemented checksum of the pseudo
+        header) at the TCP/UDP layer. *)
+
+    val tx_tso4 : t
+    (** [tx_tso4] is an offload option which allows to offload the
+        {i segmentation} of IPv4/TCP packets. Packet segmentation involves
+        breaking a packet down so that it fits into a frame of a size
+        corresponding to the advertised MTU (often 1500 bytes). With [tx_tso4],
+        the user can generate {i super} segments of a size up to
+        {!val:max_frame} (usually 65536 bytes). *)
+
+    val tx_tso6 : t
+    (** [tx_tso6] is the same as {!val:tx_tso4} but for IPv6 packets. *)
+
+    val tx_uso : t
+    (** [tx_uso] is the same as {!val:tx_tso4} or {!val:tx_tso6}, but for UDP
+        packets. *)
+
+    val rx_csum : t
+    (** [rx_csum] ensures that the received packet has already been verified
+        upstream, even if its checksum (at TCP/UDP level) is incorrect. The user
+        therefore does not need to check the checksum. *)
+
+    val rx_gro : t
+    (** [rx_gro] indicates that packets which are not segmented according to the
+        MTU can be received. They may therefore have a maximum size of
+        {!val:max_frame} bytes. *)
+
+    val none : t
+    (** [none] describes no offload options. *)
+
+    val unknown : t -> int
+    (** [unknown t] are the remaining bits which don't correspond to any offload
+        options. *)
+
+    val mem : t -> t -> bool
+    (** [mem a b] verifies that [a] and [b] are equal. *)
+
+    val pp : Format.formatter -> t -> unit
+    (** A simple pretty printer for offload options. *)
+  end
+
   type t
   (** The type of network interfaces. *)
 
@@ -253,6 +303,15 @@ module Net : sig
 
   val mtu : t -> int
   (** The maximum transfer unit (MTU) of this network interface. *)
+
+  val offloads : t -> Offload.t
+  (** [offloads t] returns the offload options (see {!module:Offload}) available
+      for the given net device [t]. *)
+
+  val max_frame : t -> int
+  (** [max_frame t] returns the size of the maximum frame we can read/write
+      according to the given net device [t]. By default and without any offload
+      option, it's equal to what {!val:mtu} returns. *)
 
   val read_bigstring : t -> ?off:int -> ?len:int -> bigstring -> int
   (** [read_bigstring t ?off ?len bstr] reads [len] (defaults to
