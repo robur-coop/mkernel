@@ -28,3 +28,4 @@ depends: [
   "fmt" {with-test}
   "cachet" {with-test}
 ]
+x-maintenance-intent: [ "(latest)" ]
