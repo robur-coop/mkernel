@@ -1,3 +1,23 @@
+### v0.0.6 (2026-12-04)
+
+- Fix how we retrieve stats (@dinosaure, @hannesm, [!46][46])
+- Handle are used as mask, we restrict them to 62 (@hannesm, @dinosaure,
+  [!47][47])
+- Apply clang-format (@dinosaure, [!48][48])
+- Relicense `mkernel` to AGPL and add an AI policy (@hannesm, @reynir,
+  @dinosaure, [!50][50])
+- Use `qemu-kvm` for our CI (@dinosaure, [!52][52])
+- Optimize of bit sleepers (@dinosaure, [!51][51])
+- Handle offload options from Solo5.0.14.0 (@dinosaure, [!53][53])
+
+[46]: https://git.robur.coop/robur/mkernel/pulls/46
+[47]: https://git.robur.coop/robur/mkernel/pulls/47
+[48]: https://git.robur.coop/robur/mkernel/pulls/48
+[50]: https://git.robur.coop/robur/mkernel/pulls/50
+[52]: https://git.robur.coop/robur/mkernel/pulls/52
+[51]: https://git.robur.coop/robur/mkernel/pulls/51
+[53]: https://git.robur.coop/robur/mkernel/pulls/53
+
 ### v0.0.5 (2026-09-30)
 
 - Fix how we handle `finally` functions for devices (@dinosaure, [!41][41])
@@ -10,7 +30,8 @@
 
 - Provide malloc statistic (@hannesm, @reynir, [!26][26], [!30][30])
 - Introduce `Mkernel.finally` (@reynir, @dinosaure, [!23][23])
-- Rename `Block.pagesize` to `Block.sector_size` (@dinosaure, @hannesm, @reynir, [!24][24])
+- Rename `Block.pagesize` to `Block.sector_size` (@dinosaure, @hannesm,
+  @reynir, [!24][24])
 - Add stubs for `mirage-mtime` (@hannesm, @dinosaure, [!25][25])
 - Introduce a `Stats` module (@hannesm, @reynir, [!27][27])
 - Introduce `Mkernel.now` (@dinosaure, @hannesm, [!28][28])
@@ -37,12 +58,13 @@
 - Clean-up the distribution and remove the unikraft support (@dinosaure, #18)
 - Add `Mkernel.wakeup` (@dinosaure, #18)
 
-  `Mkernel.wakeup` is better if you would like to wake up a task at a specific date
-  instead of `Mkernel.sleep` (which is better for small amount of times)
+  `Mkernel.wakeup` is better if you would like to wake up a task at a specific
+  date instead of `Mkernel.sleep` (which is better for small amount of times)
 
 - Fix `Mkernel.wakeup` (@dinosaure, #19)
 - Better way to handle and clean-up sleepers (@dinosaure, #20)
-- Delete useless `Gc.compact` when we trigger a major cycle (@dinosaure, be761d5)
+- Delete useless `Gc.compact` when we trigger a major cycle (@dinosaure,
+  be761d5)
 - Add `Mkernel.heap_size` (@dinosaure, #21)
 
 ### v0.0.2 (2026-05-06)
