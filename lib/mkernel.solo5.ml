@@ -284,13 +284,16 @@ module Msleepers = struct
 
   let in_the_past t = t <= 0 || t <= clock_monotonic ()
 
-  let rec collect t signals =
+  (* a sleeper that wakes up leaves the reverse table too: kept there, every
+     finished sleep (and its task) stayed reachable for ever *)
+  let rec collect rsleepers t signals =
     match find_min_exn t with
     | exception Empty -> signals
-    | { cancelled= true; _ } -> delete_min_exn t; collect t signals
+    | { cancelled= true; _ } -> delete_min_exn t; collect rsleepers t signals
     | { time; syscall; _ } when in_the_past time ->
         delete_min_exn t;
-        collect t (Miou.signal syscall :: signals)
+        Hashtbl.remove rsleepers (Miou.uid syscall);
+        collect rsleepers t (Miou.signal syscall :: signals)
     | _ -> signals
 
   let clean (rsleepers : (Miou.uid, monotonic) Hashtbl.t) uids =
@@ -324,17 +327,20 @@ module Wsleepers = struct
 
   let in_the_past ~now:than t = Ptime.is_earlier t ~than
 
-  let rec collect ~now t signals =
+  let rec collect ~now rsleepers t signals =
     match find_min_exn t with
     | exception Empty -> signals
-    | { cancelled= true; _ } -> delete_min_exn t; collect ~now t signals
+    | { cancelled= true; _ } ->
+        delete_min_exn t;
+        collect ~now rsleepers t signals
     | { date; syscall; _ } when in_the_past ~now date ->
         delete_min_exn t;
-        collect ~now t (Miou.signal syscall :: signals)
+        Hashtbl.remove rsleepers (Miou.uid syscall);
+        collect ~now rsleepers t (Miou.signal syscall :: signals)
     | _ -> signals
 
-  let collect ~now t signals =
-    if is_empty t then signals else collect ~now:(now ()) t signals
+  let collect ~now rsleepers t signals =
+    if is_empty t then signals else collect ~now:(now ()) rsleepers t signals
 
   let clean (rsleepers : (Miou.uid, wall) Hashtbl.t) uids =
     let fn uid =
@@ -607,8 +613,8 @@ let sleeper () =
 
 let collect_sleepers signals =
   signals
-  |> Wsleepers.collect ~now:domain.now domain.wsleepers
-  |> Msleepers.collect domain.msleepers
+  |> Wsleepers.collect ~now:domain.now domain.wrsleepers domain.wsleepers
+  |> Msleepers.collect domain.mrsleepers domain.msleepers
 
 let collect_handles ~handles domain signals =
   let fn acc (handle, syscalls) =
