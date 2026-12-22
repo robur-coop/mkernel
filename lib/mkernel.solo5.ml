@@ -265,87 +265,80 @@ module Handles = struct
     t.contents <- contents
 end
 
-type monotonic = { time: int; syscall: Miou.syscall; mutable cancelled: bool }
-type wall = { date: Ptime.t; syscall: Miou.syscall; mutable cancelled: bool }
+module type S = sig
+  type t
+  type value
 
-module Msleepers = struct
-  include Miou.Pqueue.Make (struct
-    type t = monotonic
+  val dummy : t
+  val compare : t -> t -> int
+  val value : t -> value
+  val syscall : t -> Miou.syscall
+  val to_cancel : t -> unit
+  val cancelled : t -> bool
+end
 
-    let dummy = { time= 0; syscall= Obj.magic (); cancelled= false }
-    let compare { time= a; _ } { time= b; _ } = Int.compare a b
-  end)
+module Make (S : S) = struct
+  include Miou.Pqueue.Make (S)
 
   let rec sleeper t =
     match find_min_exn t with
     | exception Empty -> None
-    | { cancelled= true; _ } -> delete_min_exn t; sleeper t
-    | { time; _ } -> Some time
+    | v when S.cancelled v -> delete_min_exn t; sleeper t
+    | v -> Some (S.value v)
 
-  let in_the_past t = t <= 0 || t <= clock_monotonic ()
-
-  let rec collect t signals =
+  let rec collect ~in_the_past t rsleepers signals =
     match find_min_exn t with
     | exception Empty -> signals
-    | { cancelled= true; _ } -> delete_min_exn t; collect t signals
-    | { time; syscall; _ } when in_the_past time ->
+    | v when S.cancelled v ->
         delete_min_exn t;
-        collect t (Miou.signal syscall :: signals)
+        (* NOTE(dinosaure): we don't need to lazy-clean [rsleepers] here,
+           it should be done by [clean]. See below. *)
+        collect ~in_the_past t rsleepers signals
+    | v when in_the_past (S.value v) ->
+        let syscall = S.syscall v in
+        delete_min_exn t;
+        Hashtbl.remove rsleepers (Miou.uid syscall);
+        let signals = Miou.signal syscall :: signals in
+        collect ~in_the_past t rsleepers signals
     | _ -> signals
 
-  let clean (rsleepers : (Miou.uid, monotonic) Hashtbl.t) uids =
+  let clean (rsleepers : (Miou.uid, S.t) Hashtbl.t) uids =
     let fn uid =
       match Hashtbl.find_opt rsleepers uid with
       | Some elt ->
-          elt.cancelled <- true;
+          S.to_cancel elt;
           Hashtbl.remove rsleepers uid
       | None -> ()
     in
     List.iter fn uids
 end
 
-module Wsleepers = struct
-  include Miou.Pqueue.Make (struct
-    type t = wall
+module Mono = struct
+  type value = int
+  type t = { time: value; syscall: Miou.syscall; mutable cancelled: bool }
 
-    let dummy = { date= Ptime.epoch; syscall= Obj.magic (); cancelled= false }
-    let compare { date= a; _ } { date= b; _ } = Ptime.compare a b
-  end)
-
-  let rec sleeper t =
-    match find_min_exn t with
-    | exception Empty -> None
-    | { cancelled= true; _ } -> delete_min_exn t; sleeper t
-    | { date; _ } ->
-        let time = Ptime.to_float_s date in
-        let time = time *. 1e9 in
-        (* NOTE(dinosaure): to nanoseconds *)
-        Some (Float.to_int time)
-
-  let in_the_past ~now:than t = Ptime.is_earlier t ~than
-
-  let rec collect ~now t signals =
-    match find_min_exn t with
-    | exception Empty -> signals
-    | { cancelled= true; _ } -> delete_min_exn t; collect ~now t signals
-    | { date; syscall; _ } when in_the_past ~now date ->
-        delete_min_exn t;
-        collect ~now t (Miou.signal syscall :: signals)
-    | _ -> signals
-
-  let collect ~now t signals =
-    if is_empty t then signals else collect ~now:(now ()) t signals
-
-  let clean (rsleepers : (Miou.uid, wall) Hashtbl.t) uids =
-    let fn uid =
-      match Hashtbl.find_opt rsleepers uid with
-      | Some elt ->
-          elt.cancelled <- true;
-          Hashtbl.remove rsleepers uid
-      | None -> ()
-    in
-    List.iter fn uids
+  let dummy = { time= 0; syscall= Obj.magic (); cancelled= false }
+  let compare { time= a; _ } { time= b; _ } = Int.compare a b
+  let value { time; _ } = time
+  let syscall { syscall; _ } = syscall
+  let to_cancel t = t.cancelled <- true
+  let cancelled { cancelled; _ } = cancelled
 end
+
+module Wall = struct
+  type value = Ptime.t
+  type t = { date: Ptime.t; syscall: Miou.syscall; mutable cancelled: bool }
+
+  let dummy = { date= Ptime.epoch; syscall= Obj.magic (); cancelled= false }
+  let compare { date= a; _ } { date= b; _ } = Ptime.compare a b
+  let value { date; _ } = date
+  let syscall { syscall; _ } = syscall
+  let to_cancel t = t.cancelled <- true
+  let cancelled { cancelled; _ } = cancelled
+end
+
+module Msleepers = Make (Mono)
+module Wsleepers = Make (Wall)
 
 type action = Rd of arguments | Wr of arguments
 
@@ -362,8 +355,8 @@ type domain = {
     handles: Miou.syscall list Handles.t
   ; wsleepers: Wsleepers.t
   ; msleepers: Msleepers.t
-  ; wrsleepers: (Miou.uid, wall) Hashtbl.t
-  ; mrsleepers: (Miou.uid, monotonic) Hashtbl.t
+  ; wrsleepers: (Miou.uid, Wall.t) Hashtbl.t
+  ; mrsleepers: (Miou.uid, Mono.t) Hashtbl.t
   ; blocks: action Queue.t
   ; mutable now: unit -> Ptime.t
 }
@@ -581,14 +574,15 @@ end
 
 let sleep until =
   let syscall = Miou.syscall () in
-  let elt = { time= clock_monotonic () + until; syscall; cancelled= false } in
+  let time = clock_monotonic () + until in
+  let elt = { Mono.time; syscall; cancelled= false } in
   Hashtbl.replace domain.mrsleepers (Miou.uid syscall) elt;
   Msleepers.insert elt domain.msleepers;
   Miou.suspend syscall
 
 let wakeup ~at:date =
   let syscall = Miou.syscall () in
-  let elt = { date; syscall; cancelled= false } in
+  let elt = { Wall.date; syscall; cancelled= false } in
   Hashtbl.replace domain.wrsleepers (Miou.uid syscall) elt;
   Wsleepers.insert elt domain.wsleepers;
   Miou.suspend syscall
@@ -598,7 +592,15 @@ let wakeup ~at:date =
 let sleeper () =
   let w = Wsleepers.sleeper domain.wsleepers in
   let m = Msleepers.sleeper domain.msleepers in
-  let w = Option.map (fun point -> point - clock_wall ()) w in
+  let w =
+    Option.map
+      (fun point ->
+        let span = Ptime.diff point (domain.now ()) in
+        let secs = Ptime.Span.to_float_s span in
+        let nsecs = secs *. 1e9 in
+        Float.to_int nsecs)
+      w
+  in
   let m = Option.map (fun point -> point - clock_monotonic ()) m in
   match (w, m) with
   | Some until, None | None, Some until -> Some until
@@ -606,9 +608,12 @@ let sleeper () =
   | Some t0, Some t1 -> if t0 < t1 then Some t0 else Some t1
 
 let collect_sleepers signals =
+  let fn0 t = t <= 0 || t <= clock_monotonic () in
+  let than = domain.now () in
+  let fn1 t = Ptime.is_earlier t ~than in
   signals
-  |> Wsleepers.collect ~now:domain.now domain.wsleepers
-  |> Msleepers.collect domain.msleepers
+  |> Wsleepers.collect ~in_the_past:fn1 domain.wsleepers domain.wrsleepers
+  |> Msleepers.collect ~in_the_past:fn0 domain.msleepers domain.mrsleepers
 
 let collect_handles ~handles domain signals =
   let fn acc (handle, syscalls) =
