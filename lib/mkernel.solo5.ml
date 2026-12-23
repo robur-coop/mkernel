@@ -608,12 +608,18 @@ let sleeper () =
   | Some t0, Some t1 -> if t0 < t1 then Some t0 else Some t1
 
 let collect_sleepers signals =
-  let fn0 t = t <= 0 || t <= clock_monotonic () in
-  let than = domain.now () in
-  let fn1 t = Ptime.is_earlier t ~than in
+  let and_wsleepers signals =
+    if Wsleepers.is_empty domain.wsleepers
+    then signals
+    else
+      let than = domain.now () in
+      let in_the_past t = Ptime.is_earlier t ~than in
+      Wsleepers.collect ~in_the_past domain.wsleepers domain.wrsleepers signals in
+  let in_the_past t = t <= 0 || t <= clock_monotonic () in
+  let and_msleepers = Msleepers.collect ~in_the_past domain.msleepers domain.mrsleepers in
   signals
-  |> Wsleepers.collect ~in_the_past:fn1 domain.wsleepers domain.wrsleepers
-  |> Msleepers.collect ~in_the_past:fn0 domain.msleepers domain.mrsleepers
+  |> and_msleepers
+  |> and_wsleepers
 
 let collect_handles ~handles domain signals =
   let fn acc (handle, syscalls) =
